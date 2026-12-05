@@ -1,0 +1,74 @@
+SCS 0.3 validation (original uploaded C/X11 emulator updated)
+make test: PASS (all original regression groups plus new .scs/cassette/Maxia/VRAM/text/MIM/BW tests)
+AddressSanitizer + UndefinedBehaviorSanitizer: PASS on same tests
+Assembler: rebuilt hello.scs byte-identically; all six mapper capacity boundaries validated by SDK.
+Virtual X11 display: native emulator opened hello.scs, reached STP, window title Mode 1: PASS.
+Physical controllers, actual Debian 13 desktop, cassette hardware and composite analog output not tested.
+CPU conformance and bus-cycle timing not established. Settings UI keyboard-operated and session-only.
+
+0.3.1 additional verification:
+- make test: PASS, including six new real boot tests (2/4/8 KiB raw and packaged); independent reset vectors at F800/F000/E000; 8 KiB VRAM; marker RAM write and text output.
+- Assembler size selection and out-of-range rejection checked.
+- Xvfb + XTEST: PASS, separate visible settings and emulator windows, mouse control clicks, path entry and successful cartridge change, close and reopen, Escape close. No physical desktop/window manager tested. Path field is not a file browser. Session-only settings.
+
+0.5 verification (based on user-uploaded native 0.4):
+- Baseline 0.4 make test passed before changes; all five regression groups pass after changes.
+- AddressSanitizer + UndefinedBehaviorSanitizer: original regression groups passed on updated code.
+- `make test-link`: real 65C02 echo cartridge passed 4 byte exchanges, source filtering and invalid packet rejection; VRAM size, CHR pointer, overlay bypass and PAD2 reservation checked.
+- `make test-link SPS_DIR=/tmp/sps03/SPS_0.3`: unmodified SPS 0.3 Python core and cartridge exchanged A5 -> 5A successfully.
+- `make test-audio`: SDL2 dummy device open, queued playback, pause and close passed.
+- Xvfb + XTEST: original settings GUI test passed; new GUI test passed for left-click link setup, byte echo while running cartridge, and disconnect.
+- No physical controller, actual Termux or Android app, real cable, speaker, or physical composite display testing. No full CPU conformance or electrical timing verification. No new SakuBASIC implementation.
+
+0.6 image-tool update (2026-11-29):
+- `make test`: PASS; all original 0.5 native regression groups remain green.
+- `make test-image`: PASS; seven Python/Pillow tests cover mode packing, all bitmap modes, both tile modes, all four MIM modes, SCIM CRC validation, and extraction/preview.
+- End-to-end image cartridge: PASS; the included 8 KiB Mode 6 cartridge boots on the native 65C02, writes 16 palette indices, copies all 6,400 packed pixels into VRAM, and halts.
+- AddressSanitizer + UndefinedBehaviorSanitizer: PASS for the end-to-end image cartridge harness.
+- `make test-audio`: PASS; SDL2 dummy audio smoke remains green.
+- Tk image converter GUI: window creation verified under isolated Xvfb.
+- Converted the bundled Jacobcallisono logo into Mode 3, Mode 6, and MIM Mode 10 assets and validated their SCIM headers/CRCs.
+- The 0.6-era Mode 3 sample used 256 pattern slots and approximated 130 excess patterns; 0.7.0 extends the renderer and converter to 1,024 IDs.
+- No physical SCS chassis, video circuit, saturation knobs, or composite/PAL output tested. Hardware notes are design documentation only.
+
+0.6.1 MIM Pillow compatibility fix (2026-11-29):
+- Replaced `Image.get_flattened_data()` with the long-supported `Image.load()` pixel-access API in the MIM encoder.
+- This avoids the reported AttributeError on Pillow versions which lack get_flattened_data, and avoids allocating a second frame-sized RGB tuple list.
+- Added a regression test which deliberately makes get_flattened_data raise AttributeError, then converts all four MIM modes.
+
+0.6.2 controller input update:
+- `make test`: PASS; player-one joystick button-index mapping, keyboard C key symbol, separation from A/B, and read-only `$3FDE` input register are checked.
+- `make test-image`: PASS; all eight image-converter tests and the Mode 6 image-cartridge test remain green.
+- `make test-audio`: PASS; SDL2 dummy audio open/queue/pause/close remains green.
+- Physical SCS controller hardware was not available; the actual case/controller itself has not been electrically tested.
+
+
+0.7.0 multi-controller integration (based on the user-uploaded 0.6.2 source):
+- Original 0.6.2 native build and test suites passed before controller changes.
+- `make test`: PASS, including original CPU/video/cartridge/controller-heart/mapper/cassette/Maxia/MIM/BW regression groups, SDL logical button mapping tests, mapped SDL virtual GameController tests, and generic virtual joystick tests.
+- `make test-image`: PASS; all eight Pillow converter tests and the Mode 6 image-cartridge boot test passed.
+- `make test-audio`: PASS; SDL2 dummy audio open, queue, pause and close passed while exercising the shared SDL lifetime with gamepad initialization and shutdown.
+- `make test-link`: PASS; real SCS 65C02 link ROM test, input reservation, overlay, VRAM/CHR registers and source filtering remained green.
+- `./scs --list-gamepads`: PASS; SDL2 GameController backend initialized, reported zero connected devices in the build container. `SCS_GAMEPAD_BACKEND=linux-js ./scs --list-gamepads` also selected the legacy fallback cleanly.
+- Xvfb + XTEST GUI smoke test: PASS; emulator opens with a cartridge, settings window opens separately, pointer controls and cartridge path entry work, and settings/main windows close and reopen correctly.
+- Virtual controller tests cover A/B, Start/Select, D-pad hat, analog stick, P1 X-to-heart mapping, P2 independence, hot-plug and disconnect clearing; the test also verifies SDL face-button label mode. SDL event pumping is explicit because the host window loop is X11, not SDL.
+- Physical controller models, actual SCS controller hardware and user's desktop environment were not available; real hardware operation remains unverified.
+- AddressSanitizer + UndefinedBehaviorSanitizer + LeakSanitizer: PASS across `make test`, `make test-image`, `make test-audio`, `make test-link`, and the Xvfb GUI smoke run.
+
+0.7.0 character-ROM checks: Mode 2 and Mode 3 10-bit background IDs, 10-bit sprite IDs through the shared 2-bit extension table, CHR page changes, bank wrapping, VRAM_SIZE readback, and legacy 256-tile VRAM pattern RAM.
+Image converter tests in 0.7.0 also exercise a full 800-tile screen, extended 10-bit background IDs, embedded 16 KiB CHR-bank assets, and consistent previews.
+
+0.7.0 shared character graphics verification:
+- Clean `make test`: PASS; native compile, CPU/video/cartridge/mapper/CHR tests, repeated CHR-file packing, all nine image converter tests, and SDL virtual/generic controller tests.
+- `make test-image`: PASS; all nine image tests and the Mode 6 image-cartridge integration test.
+- `make test-audio`: PASS; SDL2 dummy audio device open, queue, pause and close.
+- `make test-link`: PASS; native 65C02 link ROM echo and register/input-reservation checks.
+- Command-line workflow: PASS; converted an 800-pattern Mode 3 PNG, inspected its SCIM v2 container, exported and extracted its 8 KiB VRAM payload plus 16 KiB CHR companion, compared the companion files, and packed two CHR source files into one cartridge in command-line order.
+- Native `scs --test` passed under AddressSanitizer and UndefinedBehaviorSanitizer with leak detection enabled.
+- No physical SCS graphics hardware, controller hardware, CHR ROM chip or cartridge mapper was tested.
+
+
+SCS Emulator 0.7.1 additions:
+- `tests/state_test.c` validates quick-state round trips for CPU, RAM, VRAM, PRG/CHR, tape, SAS and display/raster memory, and checks CRC rejection.
+- `tests/test_scsimg.py` covers transparent atlas frame extraction, cross-frame tile deduplication, VRAM/CHR placement and the 16-sprite-per-scanline limit.
+- `make test-state` runs the save-state test independently.

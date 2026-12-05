@@ -1,0 +1,34 @@
+#include "scs.h"
+static uint8_t f(SCS*m){return rd(m,m->pc++);} static uint16_t fw(SCS*m){uint8_t l=f(m);return l|((uint16_t)f(m)<<8);} static uint16_t zp(SCS*m,uint8_t a){uint8_t l=rd(m,a);return l|((uint16_t)rd(m,(uint8_t)(a+1))<<8);} static uint16_t word(SCS*m,uint16_t a){uint8_t l=rd(m,a);return l|((uint16_t)rd(m,a+1)<<8);}
+static void nz(SCS*m,uint8_t a){m->p=(m->p&~(N|Z))|(a&N)|(a?0:Z);} static void flag(SCS*m,int k,int on){m->p=(m->p&~k)|(on?k:0);} static void push(SCS*m,uint8_t a){wr(m,0x100|m->s--,a);} static uint8_t pop(SCS*m){return rd(m,0x100|++m->s);} static void pushw(SCS*m,uint16_t a){push(m,a>>8);push(m,a);} static uint16_t popw(SCS*m){uint8_t l=pop(m);return l|((uint16_t)pop(m)<<8);} static void cmp(SCS*m,uint8_t a,uint8_t b){flag(m,C,a>=b);nz(m,a-b);}
+static void adc(SCS*m,uint8_t v,int sub){int a=m->a,c=!!(m->p&C),r;if(!sub){r=a+v+c;flag(m,V,(~(a^v)&(a^r)&128));if(m->p&D){int lo=(a&15)+(v&15)+c;if(lo>9)lo+=6;int hi=(a>>4)+(v>>4)+(lo>15);if(hi>9)hi+=6;r=(hi<<4)|(lo&15);flag(m,C,hi>15);}else flag(m,C,r>255);}else{r=a-v-(1-c);flag(m,V,((a^v)&(a^r)&128));flag(m,C,r>=0);if(m->p&D){int lo=(a&15)-(v&15)-(1-c),hi=(a>>4)-(v>>4);if(lo<0){lo-=6;hi--;}if(hi<0)hi-=6;r=hi*16+(lo&15);}}m->a=r;nz(m,m->a);}
+static int branch(SCS*m,int yes){int8_t off=f(m);if(!yes)return 2;uint16_t old=m->pc;m->pc+=off;return 3+((old^m->pc)>>8!=0);}
+static uint16_t addr(SCS*m,int mode,int*cross){uint16_t a,b;switch(mode){case 0:return f(m);case 1:return (uint8_t)(f(m)+m->x);case 2:return (uint8_t)(f(m)+m->y);case 3:return fw(m);case 4:a=fw(m);b=a+m->x;break;case 5:a=fw(m);b=a+m->y;break;case 6:return zp(m,(uint8_t)(f(m)+m->x));case 7:a=zp(m,f(m));b=a+m->y;break;case 8:return zp(m,f(m));default:return m->pc++;}*cross=((a^b)&0xff00)!=0;return b;}
+static int done(SCS*m,int t){tick(m,t);return t;}
+int step(SCS*m){if(m->halt)return done(m,1);if(m->nmi||(m->irq&&!(m->p&I))){int n=m->nmi;m->nmi=0;m->wait=0;pushw(m,m->pc);push(m,(m->p&~B)|U);m->p=(m->p|I)&~D;m->pc=word(m,n?0xfffa:0xfffe);return done(m,7);}if(m->wait){if(m->irq)m->wait=0;else return done(m,1);}uint8_t o=f(m),v=0;uint16_t a=0;int t=2,cross=0,mode=-1,op=o>>5;
+/* Main ALU group including 65C02 (zp). */
+if((o&3)==1 || (o&31)==0x12){int g=(o>>2)&7;static const int modes[]={6,0,9,3,7,1,5,4};static const int times[]={6,3,2,4,5,4,4,4};if(o==0x89)goto special; if((o&31)==0x12){mode=8;t=5;}else{mode=modes[g];t=times[g];}a=addr(m,mode,&cross);if(op==4){wr(m,a,m->a);if(mode==4||mode==5||mode==7)t++;}else{v=rd(m,a);if(cross)t++;switch(op){case 0:m->a|=v;nz(m,m->a);break;case 1:m->a&=v;nz(m,m->a);break;case 2:m->a^=v;nz(m,m->a);break;case 3:adc(m,v,0);t+=!!(m->p&D);break;case 5:m->a=v;nz(m,v);break;case 6:cmp(m,m->a,v);break;case 7:adc(m,v,1);t+=!!(m->p&D);break;}}return done(m,t);}
+/* RMB/SMB, BBR/BBS */
+if((o&15)==7){a=f(m);v=rd(m,a);int mask=1<<((o>>4)&7);wr(m,a,(o&128)?v|mask:v&~mask);return done(m,5);}if((o&15)==15){v=rd(m,f(m));int yes=!!(v&(1<<((o>>4)&7)))==!!(o&128);return done(m,branch(m,yes)+3);}
+/* shifts and memory INC/DEC */
+if((o&3)==2 && (op<=3||op>=6)){int g=(o>>2)&7;if(g==1||g==3||g==5||g==7||(g==2&&op<=3)){if(g==2){v=m->a;t=2;}else{mode=g==1?0:g==3?3:g==5?1:4;a=addr(m,mode,&cross);v=rd(m,a);t=g==1?5:g==3?6:g==5?6:7;}int old=!!(m->p&C);switch(op){case 0:flag(m,C,v&128);v<<=1;break;case 1:flag(m,C,v&128);v=(v<<1)|old;break;case 2:flag(m,C,v&1);v>>=1;break;case 3:flag(m,C,v&1);v=(v>>1)|(old<<7);break;case 6:v--;break;case 7:v++;break;}nz(m,v);if(g==2)m->a=v;else wr(m,a,v);return done(m,t);}}
+special:
+#define LD(reg,md,cy) a=addr(m,md,&cross);m->reg=rd(m,a);nz(m,m->reg);t=(cy)+cross;break
+#define ST(reg,md,cy) a=addr(m,md,&cross);wr(m,a,m->reg);t=cy;break
+#define CP(reg,md,cy) a=addr(m,md,&cross);cmp(m,m->reg,rd(m,a));t=cy;break
+switch(o){case 0x00:m->pc++;pushw(m,m->pc);push(m,m->p|B|U);m->p=(m->p|I)&~D;m->pc=word(m,0xfffe);t=7;break;case 0x20:a=fw(m);pushw(m,m->pc-1);m->pc=a;t=6;break;case 0x40:m->p=(pop(m)&~B)|U;m->pc=popw(m);t=6;break;case 0x60:m->pc=popw(m)+1;t=6;break;case 0x4c:m->pc=fw(m);t=3;break;case 0x6c:m->pc=word(m,fw(m));t=6;break;case 0x7c:a=fw(m)+m->x;m->pc=word(m,a);t=6;break;
+case 0x10:t=branch(m,!(m->p&N));break;case 0x30:t=branch(m,m->p&N);break;case 0x50:t=branch(m,!(m->p&V));break;case 0x70:t=branch(m,m->p&V);break;case 0x80:t=branch(m,1);break;case 0x90:t=branch(m,!(m->p&C));break;case 0xb0:t=branch(m,m->p&C);break;case 0xd0:t=branch(m,!(m->p&Z));break;case 0xf0:t=branch(m,m->p&Z);break;
+case 0x18:m->p&=~C;break;case 0x38:m->p|=C;break;case 0x58:m->p&=~I;break;case 0x78:m->p|=I;break;case 0xb8:m->p&=~V;break;case 0xd8:m->p&=~D;break;case 0xf8:m->p|=D;break;
+case 0x08:push(m,m->p|B|U);t=3;break;case 0x28:m->p=(pop(m)&~B)|U;t=4;break;case 0x48:push(m,m->a);t=3;break;case 0x68:m->a=pop(m);nz(m,m->a);t=4;break;case 0x5a:push(m,m->y);t=3;break;case 0x7a:m->y=pop(m);nz(m,m->y);t=4;break;case 0xda:push(m,m->x);t=3;break;case 0xfa:m->x=pop(m);nz(m,m->x);t=4;break;
+case 0x88:m->y--;nz(m,m->y);break;case 0xc8:m->y++;nz(m,m->y);break;case 0xca:m->x--;nz(m,m->x);break;case 0xe8:m->x++;nz(m,m->x);break;case 0x1a:m->a++;nz(m,m->a);break;case 0x3a:m->a--;nz(m,m->a);break;
+case 0x8a:m->a=m->x;nz(m,m->a);break;case 0x98:m->a=m->y;nz(m,m->a);break;case 0xaa:m->x=m->a;nz(m,m->x);break;case 0xa8:m->y=m->a;nz(m,m->y);break;case 0xba:m->x=m->s;nz(m,m->x);break;case 0x9a:m->s=m->x;break;
+case 0xa0:LD(y,9,2);case 0xa4:LD(y,0,3);case 0xb4:LD(y,1,4);case 0xac:LD(y,3,4);case 0xbc:LD(y,4,4);case 0xa2:LD(x,9,2);case 0xa6:LD(x,0,3);case 0xb6:LD(x,2,4);case 0xae:LD(x,3,4);case 0xbe:LD(x,5,4);
+case 0x84:ST(y,0,3);case 0x94:ST(y,1,4);case 0x8c:ST(y,3,4);case 0x86:ST(x,0,3);case 0x96:ST(x,2,4);case 0x8e:ST(x,3,4);
+case 0xc0:CP(y,9,2);case 0xc4:CP(y,0,3);case 0xcc:CP(y,3,4);case 0xe0:CP(x,9,2);case 0xe4:CP(x,0,3);case 0xec:CP(x,3,4);
+case 0x64:case 0x74:case 0x9c:case 0x9e:mode=o==0x64?0:o==0x74?1:o==0x9c?3:4;a=addr(m,mode,&cross);wr(m,a,0);t=o==0x64?3:o==0x9e?5:4;break;
+case 0x24:case 0x34:case 0x2c:case 0x3c:case 0x89:mode=o==0x24?0:o==0x34?1:o==0x2c?3:o==0x3c?4:9;v=rd(m,addr(m,mode,&cross));flag(m,Z,!(m->a&v));if(o!=0x89){flag(m,N,v&128);flag(m,V,v&64);}t=o==0x89?2:o==0x24?3:4+cross;break;
+case 0x04:case 0x0c:case 0x14:case 0x1c:a=addr(m,(o&8)?3:0,&cross);v=rd(m,a);flag(m,Z,!(v&m->a));wr(m,a,(o&16)?v&~m->a:v|m->a);t=(o&8)?6:5;break;
+case 0xcb:m->wait=1;t=3;break;case 0xdb:m->halt=1;t=3;break;case 0xea:break;
+/* WDC reserved NOP encodings, not bus-cycle accurate. */
+case 0x02:case 0x22:case 0x42:case 0x62:case 0x82:case 0xc2:case 0xe2:f(m);break;case 0x44:f(m);t=3;break;case 0x54:case 0xd4:case 0xf4:f(m);t=4;break;case 0x5c:fw(m);t=8;break;case 0xdc:case 0xfc:fw(m);t=4;break;default:t=1;break;}return done(m,t);}
+void reset(SCS*m){m->a=m->x=m->y=0;m->s=0xfd;m->p=I|U;m->halt=m->wait=m->irq=m->nmi=0;m->io=1;m->r[1]=0;m->pc=word(m,0xfffc);m->cycles=0;sas_reset(m);raster_reset(m);}
